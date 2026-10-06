@@ -138,10 +138,11 @@ def remove_emojis(text: str, replace_text: str = '') -> str:
 def remove_duplicate_lines(file_path: str | Path) -> None:
     unique_lines = OrderedDict()
     text_encoding = 'utf-8-sig'
-    with open(file_path, 'r', encoding=text_encoding) as input_file:
+    # Keep legacy bytes in user-edited config files round-trippable.
+    with open(file_path, 'r', encoding=text_encoding, errors='surrogateescape') as input_file:
         for line in input_file:
             unique_lines[line.strip()] = None
-    with open(file_path, 'w', encoding=text_encoding) as output_file:
+    with open(file_path, 'w', encoding=text_encoding, errors='surrogateescape') as output_file:
         for line in unique_lines:
             output_file.write(line + '\n')
 
