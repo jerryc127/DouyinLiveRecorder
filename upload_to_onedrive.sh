@@ -35,9 +35,10 @@ remote_dir="${remote_name}:${RCLONE_ONEDRIVE_DIR:-DouyinLiveRecorder}"
 # 可透過環境變數調整
 TRANSFERS="${RCLONE_TRANSFERS:-1}"
 CHECKERS="${RCLONE_CHECKERS:-4}"
-CHUNK_SIZE="${RCLONE_ONEDRIVE_CHUNK_SIZE:-10M}"
+CHUNK_SIZE="${RCLONE_ONEDRIVE_CHUNK_SIZE:-40M}"
 RETRIES="${RCLONE_RETRIES:-5}"
 LOW_LEVEL_RETRIES="${RCLONE_LOW_LEVEL_RETRIES:-10}"
+MULTI_THREAD_STREAMS="${RCLONE_MULTI_THREAD_STREAMS:-4}"
 
 log "record_name=$record_name"
 log "file_path=$file_path"
@@ -118,6 +119,7 @@ for upload_file in "${files[@]}"; do
         --onedrive-chunk-size "$CHUNK_SIZE" \
         --retries "$RETRIES" \
         --low-level-retries "$LOW_LEVEL_RETRIES" \
+        --multi-thread-streams "$MULTI_THREAD_STREAMS" \
         --stats 30s \
         --log-file="$RCLONE_LOG" \
         --log-level INFO; then
