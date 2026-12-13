@@ -799,8 +799,7 @@ def start_record(url_data: tuple, count_variable: int = -1) -> None:
                             port_info = asyncio.run(streamget_client.fetch_stream_info(
                                 'bilibili', record_url, proxy_address, bili_cookie, record_quality))
 
-                    elif record_url.find("http://xhslink.com/") > -1 or \
-                            record_url.find("https://www.xiaohongshu.com/") > -1:
+                    elif "xhslink.com/" in record_url or "www.xiaohongshu.com/" in record_url:
                         platform = '小红书直播'
                         with semaphore:
                             port_info = asyncio.run(streamget_client.fetch_stream_info(
