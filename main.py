@@ -79,6 +79,19 @@ file_update_lock = threading.Lock()
 os_type = os.name
 clear_command = "cls" if os_type == 'nt' else "clear"
 color_obj = utils.Color()
+
+# --------------------------一键刷新链接-------------------------------------
+# refresh_generation 是一个只增不减的代次号：start_record 里的循环等待每秒检查一次，
+# 一旦发现代次号变了，就立刻结束倒计时、重新请求直播状态与流地址。
+refresh_lock = threading.Lock()
+refresh_generation = 0
+refresh_flag_file = f'{script_path}/config/refresh.flag'
+refresh_start_time = time.time()
+interactive_input = False
+# 主线程可能在等待用户输入直播间网址，此时刷新监听必须让出控制台，避免抢走用户输入
+console_prompt_lock = threading.Lock()
+console_prompting = False
+console_buffer = ''
 os.environ['PATH'] = ffmpeg_path + os.pathsep + current_env_path
 
 
@@ -89,6 +102,129 @@ def signal_handler(_signal, _frame):
 signal.signal(signal.SIGTERM, signal_handler)
 
 
+def get_refresh_generation() -> int:
+    """获取当前刷新代次号，用于判断是否收到了一键刷新请求。"""
+    with refresh_lock:
+        return refresh_generation
+
+
+def trigger_refresh_link(source: str = '') -> None:
+    """触发一键刷新：所有正在循环等待的直播间立即重新检测，正在录制的不受影响。"""
+    global refresh_generation
+    with refresh_lock:
+        refresh_generation += 1
+        generation = refresh_generation
+    suffix = f'（{source}）' if source else ''
+    color_obj.print_colored(
+        f"\r已触发一键刷新链接{suffix} 第{generation}次，等待中的直播间将立即重新检测", color_obj.GREEN
+    )
+    sys.stdout.flush()
+
+
+def set_console_prompting(active: bool) -> None:
+    """标记主线程是否正在等待用户输入，等待期间刷新监听暂停读取控制台。"""
+    global console_prompting
+    with console_prompt_lock:
+        console_prompting = active
+
+
+def is_console_prompting() -> bool:
+    with console_prompt_lock:
+        return console_prompting
+
+
+def watch_console_input() -> None:
+    """控制台输入 r 或 refresh 后回车，立即刷新所有链接（无控制台时自动退出）。
+
+    用非阻塞方式轮询按键，避免和主线程的 input() 抢同一行输入。
+    """
+    global interactive_input, console_buffer
+    try:
+        if sys.stdin is None or not sys.stdin.isatty():
+            return
+    except Exception:
+        return
+    interactive_input = True
+    is_windows = os_type == 'nt'
+    while True:
+        try:
+            if is_console_prompting():  # 主线程正在等待输入网址，让出控制台
+                time.sleep(0.2)
+                continue
+            if is_windows:
+                import msvcrt
+                if not msvcrt.kbhit():
+                    time.sleep(0.2)
+                    continue
+                char = msvcrt.getwch()
+                if char == '\x03':  # Ctrl+C 交回主线程处理
+                    import _thread
+                    _thread.interrupt_main()
+                    return
+                if char in ('\x00', '\xe0'):  # 功能键，丢弃其后的扫描码
+                    msvcrt.getwch()
+                    continue
+                if char in ('\r', '\n'):
+                    command = console_buffer.strip().lower()
+                    console_buffer = ''
+                    sys.stdout.write('\n')
+                    sys.stdout.flush()
+                    if command in ('r', 'refresh', '刷新'):
+                        trigger_refresh_link('控制台输入')
+                    continue
+                if char == '\x08':  # 退格
+                    console_buffer = console_buffer[:-1]
+                    sys.stdout.write('\b \b')
+                    sys.stdout.flush()
+                    continue
+                console_buffer += char
+                sys.stdout.write(char)  # 控制台按键不回显，手动回显让用户看得见
+                sys.stdout.flush()
+            else:
+                import select
+                ready, _, _ = select.select([sys.stdin], [], [], 0.2)
+                if not ready:
+                    continue
+                if is_console_prompting():
+                    # 刚进入等待输入的状态，先把按键留在缓冲区，等主线程用完控制台再处理
+                    time.sleep(0.2)
+                    continue
+                line = sys.stdin.readline()
+                if not line:  # 输入流已关闭（后台运行或窗口被关闭）
+                    return
+                if line.strip().lower() in ('r', 'refresh', '刷新'):
+                    trigger_refresh_link('控制台输入')
+        except Exception:
+            return
+
+
+def watch_refresh_flag() -> None:
+    """监听刷新标记文件，出现即刷新（适合 Docker、后台运行或双击脚本触发）。"""
+    try:
+        # 只清理程序启动前就存在的残留标记；启动后新写入的标记要正常处理，不能丢
+        if os.path.exists(refresh_flag_file) and os.path.getmtime(refresh_flag_file) < refresh_start_time:
+            os.remove(refresh_flag_file)
+    except OSError:
+        pass
+
+    while True:
+        try:
+            if os.path.exists(refresh_flag_file):
+                try:
+                    with open(refresh_flag_file, 'r', encoding=text_encoding, errors='ignore') as f:
+                        source = f.read().strip()
+                except OSError:
+                    source = ''
+                try:
+                    os.remove(refresh_flag_file)
+                except OSError:
+                    pass
+                trigger_refresh_link(source or '标记文件')
+        except Exception as e:
+            logger.error(f"错误信息: {e} 发生错误的行数: {e.__traceback__.tb_lineno}")
+        time.sleep(1)
+
+
 def display_info() -> None:
     global start_display_time
     time.sleep(5)
@@ -96,7 +232,8 @@ def display_info() -> None:
         try:
             sys.stdout.flush()
             time.sleep(5)
-            if Path(sys.executable).name != 'pythonw.exe':
+            # 用户正在输入刷新指令时不要清屏，否则刚敲的字会被擦掉
+            if Path(sys.executable).name != 'pythonw.exe' and not console_buffer:
                 os.system(clear_command)
             print(f"\r共监测{monitoring}个直播中", end=" | ")
             print(f"同一时间访问网络的线程数: {max_request}", end=" | ")
@@ -112,6 +249,8 @@ def display_info() -> None:
             print(f"目前瞬时错误数为: {error_count}", end=" | ")
             now = time.strftime("%H:%M:%S", time.localtime())
             print(f"当前时间: {now}")
+            if interactive_input:
+                print("输入 r 并回车可一键刷新所有链接（跳过循环等待，立即重新检测）")
 
             if len(recording) == 0:
                 time.sleep(5)
@@ -1572,8 +1711,13 @@ def start_record(url_data: tuple, count_variable: int = -1) -> None:
                 else:
                     x = num
 
-                # 这里是正常循环
+                # 这里是正常循环。等待期间记录代次号，一旦收到一键刷新就立即结束等待、重新检测直播间
+                refresh_mark = get_refresh_generation()
                 while x:
+                    if get_refresh_generation() != refresh_mark:
+                        if loop_time:
+                            print(f'\r{anchor_name}收到一键刷新，立即重新检测 ', end="")
+                        break
                     x = x - 1
                     if loop_time:
                         print(f'\r{anchor_name}循环等待{x}秒 ', end="")
@@ -1745,7 +1889,12 @@ while True:
                 ini_URL_content = file.read().strip()
 
         if not ini_URL_content.strip():
-            input_url = input('请输入要录制的主播直播间网址（尽量使用PC网页端的直播间地址）:\n')
+            # 等待用户输入期间暂停刷新监听读键盘，避免两边抢同一行输入
+            set_console_prompting(True)
+            try:
+                input_url = input('请输入要录制的主播直播间网址（尽量使用PC网页端的直播间地址）:\n')
+            finally:
+                set_console_prompting(False)
             with open(url_config_file, 'w', encoding=text_encoding) as file:
                 file.write(input_url)
     except OSError as err:
@@ -2106,6 +2255,11 @@ while True:
         t.start()
         t2 = threading.Thread(target=adjust_max_request, args=(), daemon=True)
         t2.start()
+        # 一键刷新链接：控制台输入 r 回车，或创建 config/refresh.flag 标记文件（Docker/后台/双击脚本）
+        t3 = threading.Thread(target=watch_console_input, args=(), daemon=True)
+        t3.start()
+        t4 = threading.Thread(target=watch_refresh_flag, args=(), daemon=True)
+        t4.start()
         first_run = False
 
     time.sleep(3)

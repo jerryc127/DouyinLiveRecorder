@@ -96,6 +96,7 @@
     ├── docker-compose.yaml -> (Container Orchestration File)
     ├── Dockerfile -> (Application Build Recipe)
     ├── StopRecording.vbs -> (stop recording script on Windows)
+    ├── RefreshLink.vbs -> (refresh all live links immediately on Windows)
     ...
 ```
 
@@ -117,6 +118,14 @@
 - 如果要长时间挂着软件循环监测直播，最好循环时间设置长一点（咱也不差没录制到的那几分钟），避免因请求频繁导致被官方封禁IP 。
 
 - 要停止直播录制，Windows平台可执行StopRecording.vbs脚本文件，或者在录制界面使用 `Ctrl+C ` 组合键中断录制，若要停止其中某个直播间的录制，可在`URL_config.ini`文件中的地址前加#，会自动停止对应直播间的录制并正常保存已录制的视频。
+
+- 一键刷新链接：程序按`循环时间`轮流检测每个直播间，如果主播在你上一次检测之后才开播，就要等下一轮循环才会被发现。此时不用重启程序，用下面任一方式即可让**所有正在等待的直播间立刻重新检测**（正在录制的不受影响，也不会中断已录制的视频）：
+  - 在运行程序的窗口里输入 `r` 然后回车（英文 `refresh`、中文 `刷新` 同样有效）；
+  - Windows 平台双击 `RefreshLink.vbs`（放在程序目录，和`main.py`同级），它会在`config`目录生成`refresh.flag`标记文件，程序检测到后立即刷新；
+  - Docker、NAS 或后台无窗口运行时，手动创建标记文件即可，例如 `docker exec -it <容器名> sh -c "echo docker > /app/config/refresh.flag"`，程序处理完会自动删除该文件。
+
+  提示：刷新只是把等待时间提前结束，并不会突破官方接口的频率限制，短时间内反复刷新仍可能触发风控，建议按需使用。
+
 - 最后，欢迎右上角给本项目一个star，同时也非常乐意大家提交pr。
 
 &emsp;
@@ -514,6 +523,9 @@ docker-compose stop
 &emsp;
 
 ## ⏳提交日志
+
+- 20261213
+  - 新增一键刷新链接：控制台输入 `r` 回车，或双击 `RefreshLink.vbs` / 创建 `config/refresh.flag`，可让所有等待中的直播间立即重新检测，跳过循环等待时间，尽快发现中途开播的直播
 
 - 20251024
   - 修复抖音风控无法获取数据问题

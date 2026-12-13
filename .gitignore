@@ -83,6 +83,9 @@ ipython_config.py
 
 # DouyinLiveRecord
 backup_config/
+
+# 一键刷新链接的临时标记文件（运行时生成，自动删除）
+config/refresh.flag
 logs/
 node/
 node-v*.zip
