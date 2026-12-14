@@ -17,6 +17,7 @@ import signal
 import threading
 import time
 import datetime
+import json
 import re
 import shutil
 import random
@@ -86,6 +87,9 @@ color_obj = utils.Color()
 refresh_lock = threading.Lock()
 refresh_generation = 0
 refresh_flag_file = f'{script_path}/config/refresh.flag'
+# 录制状态快照：供外部（如 Telegram Bot）只读查询当前正在录制的直播间
+live_status_file = f'{script_path}/config/livestatus.json'
+live_status_lock = threading.Lock()
 refresh_start_time = time.time()
 interactive_input = False
 # 主线程可能在等待用户输入直播间网址，此时刷新监听必须让出控制台，避免抢走用户输入
@@ -126,6 +130,58 @@ def set_console_prompting(active: bool) -> None:
     global console_prompting
     with console_prompt_lock:
         console_prompting = active
+
+
+def write_live_status() -> None:
+    """把当前录制状态写成 JSON 快照，供外部程序（如 Telegram Bot）只读查询。
+
+    写入采用「临时文件 + 原子替换」，避免读取方读到半截内容。
+    任何异常都只记日志，绝不影响录制主流程。
+    """
+    try:
+        now_time = datetime.datetime.now()
+        recordings = []
+        for record_name in list(recording):
+            item = {
+                'name': record_name,
+                'anchor': record_name.split(' ', 1)[-1] if ' ' in record_name else record_name,
+                'quality': '',
+                'start_ts': 0,
+                'start_time': '',
+                'elapsed': 0,
+            }
+            # recording_time_list 可能被并发修改，用 get 兜底，避免 KeyError
+            record_info = recording_time_list.get(record_name)
+            if record_info:
+                start_time, quality = record_info[0], record_info[1]
+                item['quality'] = quality or ''
+                if isinstance(start_time, datetime.datetime):
+                    item['start_ts'] = int(start_time.timestamp())
+                    item['start_time'] = start_time.strftime('%Y-%m-%d %H:%M:%S')
+                    item['elapsed'] = int((now_time - start_time).total_seconds())
+            recordings.append(item)
+
+        # 开播时间早的排在前面，显示顺序稳定
+        recordings.sort(key=lambda x: (x['start_ts'] or 0, x['name']))
+
+        snapshot = {
+            'updated_at': int(now_time.timestamp()),
+            'updated_time': now_time.strftime('%Y-%m-%d %H:%M:%S'),
+            'pid': os.getpid(),
+            'version': version,
+            'monitoring': monitoring,
+            'delay_default': globals().get('delay_default', 0),
+            'recording_count': len(recordings),
+            'recordings': recordings,
+        }
+
+        with live_status_lock:
+            tmp_file = f'{live_status_file}.tmp'
+            with open(tmp_file, 'w', encoding='utf-8') as f:
+                json.dump(snapshot, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_file, live_status_file)
+    except Exception as e:
+        logger.error(f"写入录制状态快照失败: {e} 发生错误的行数: {e.__traceback__.tb_lineno}")
 
 
 def is_console_prompting() -> bool:
@@ -252,6 +308,9 @@ def display_info() -> None:
             if interactive_input:
                 print("输入 r 并回车可一键刷新所有链接（跳过循环等待，立即重新检测）")
 
+            # 每轮刷新一次录制状态快照，供外部程序（如 Telegram Bot）查询
+            write_live_status()
+
             if len(recording) == 0:
                 time.sleep(5)
                 if monitoring == 0:
@@ -264,7 +323,11 @@ def display_info() -> None:
                 no_repeat_recording = list(set(recording))
                 print(f"正在录制{len(no_repeat_recording)}个直播: ")
                 for recording_live in no_repeat_recording:
-                    rt, qa = recording_time_list[recording_live]
+                    # 并发场景下 record_name 可能刚被 discard，这里用 get 兜底避免 KeyError
+                    record_info = recording_time_list.get(recording_live)
+                    if not record_info:
+                        continue
+                    rt, qa = record_info[0], record_info[1]
                     have_record_time = now_time - rt
                     print(f"{recording_live}[{qa}] 正在录制中 {str(have_record_time).split('.')[0]}")
 

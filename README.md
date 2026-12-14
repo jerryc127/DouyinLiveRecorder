@@ -126,6 +126,32 @@
 
   提示：刷新只是把等待时间提前结束，并不会突破官方接口的频率限制，短时间内反复刷新仍可能触发风控，建议按需使用。
 
+- 录制状态快照：程序每 5 秒会把当前录制状态写入 `config/livestatus.json`（原子写入，不影响录制）。文件内容形如：
+
+  ```json
+  {
+    "updated_at": 1765700000,
+    "updated_time": "2026-12-14 15:45:00",
+    "pid": 1234,
+    "version": "v4.0.7",
+    "monitoring": 12,
+    "delay_default": 120,
+    "recording_count": 1,
+    "recordings": [
+      {
+        "name": "序号3 某主播",
+        "anchor": "某主播",
+        "quality": "原画",
+        "start_ts": 1765690000,
+        "start_time": "2026-12-14 12:46:40",
+        "elapsed": 10000
+      }
+    ]
+  }
+  ```
+
+  这个文件是给外部程序（如 Telegram Bot、监控面板）只读查询用的：只要挂载了本项目的 `config` 目录，就能知道当前谁在录、录了多久、共监测多少个直播间。配套的 `tgbot` 项目已提供 `/livestatus`（简写 `/ls`）命令直接查看。
+
 - 最后，欢迎右上角给本项目一个star，同时也非常乐意大家提交pr。
 
 &emsp;
@@ -526,6 +552,7 @@ docker-compose stop
 
 - 20261213
   - 新增一键刷新链接：控制台输入 `r` 回车，或双击 `RefreshLink.vbs` / 创建 `config/refresh.flag`，可让所有等待中的直播间立即重新检测，跳过循环等待时间，尽快发现中途开播的直播
+  - 新增录制状态快照 `config/livestatus.json`（每 5 秒原子写入），供 Telegram Bot 等外部程序只读查询当前正在录制的直播、已录时长与监测总数
 
 - 20251024
   - 修复抖音风控无法获取数据问题

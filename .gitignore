@@ -86,6 +86,9 @@ backup_config/
 
 # 一键刷新链接的临时标记文件（运行时生成，自动删除）
 config/refresh.flag
+# 录制状态快照（运行时生成，供 Telegram Bot 等外部程序只读查询）
+config/livestatus.json
+config/livestatus.json.tmp
 logs/
 node/
 node-v*.zip
